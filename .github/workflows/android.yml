@@ -43,12 +43,12 @@ jobs:
 
           # 2. SDL2_image 2.6.3
           curl -sL https://codeload.github.com/libsdl-org/SDL_image/tar.gz/refs/tags/release-2.6.3 | tar xz -C "$SRC_DIR"
-          "$CMAKE" -S "$SRC_DIR/SDL_image-release-2.6.3" -B "$SRC_DIR/build-img" $COMMON_ARGS -DBUILD_SHARED_LIBS=ON -DSDL2IMAGE_SAMPLES=OFF
+          "$CMAKE" -S "$SRC_DIR/SDL_image-release-2.6.3" -B "$SRC_DIR/build-img" $COMMON_ARGS -DBUILD_SHARED_LIBS=ON -DSDL2IMAGE_SAMPLES=OFF -DSDL2_LIBRARY="$DEPS_DIR/lib/libSDL2.so" -DSDL2_INCLUDE_DIR="$DEPS_DIR/include/SDL2"
           "$CMAKE" --build "$SRC_DIR/build-img" -j$(nproc) --target install
 
           # 3. SDL2_ttf 2.20.1
           curl -sL https://codeload.github.com/libsdl-org/SDL_ttf/tar.gz/refs/tags/release-2.20.1 | tar xz -C "$SRC_DIR"
-          "$CMAKE" -S "$SRC_DIR/SDL_ttf-release-2.20.1" -B "$SRC_DIR/build-ttf" $COMMON_ARGS -DBUILD_SHARED_LIBS=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_VENDORED=ON
+          "$CMAKE" -S "$SRC_DIR/SDL_ttf-release-2.20.1" -B "$SRC_DIR/build-ttf" $COMMON_ARGS -DBUILD_SHARED_LIBS=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_VENDORED=ON -DSDL2_LIBRARY="$DEPS_DIR/lib/libSDL2.so" -DSDL2_INCLUDE_DIR="$DEPS_DIR/include/SDL2"
           "$CMAKE" --build "$SRC_DIR/build-ttf" -j$(nproc) --target install
 
           # 4. SQLite3 3.47.0

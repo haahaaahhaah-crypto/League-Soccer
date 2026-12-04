@@ -18,7 +18,8 @@ android {
                 arguments "-DANDROID_STL=c++_shared",
                           "-DGAMEPLAYFOOTBALL_USE_GLES3=ON",
                           "-DBUILD_TESTING=OFF",
-                          "-DCMAKE_PREFIX_PATH=${System.getenv('ANDROID_DEPS_DIR') ?: ''}"
+                          "-DCMAKE_PREFIX_PATH=${System.getenv('ANDROID_DEPS_DIR') ?: ''}",
+                          "-DCMAKE_FIND_ROOT_PATH=${System.getenv('ANDROID_DEPS_DIR') ?: ''}"
                 cppFlags "-std=c++17"
             }
         }

@@ -34,7 +34,7 @@ jobs:
           TOOLCHAIN="$ANDROID_HOME/ndk/25.1.8937393/build/cmake/android.toolchain.cmake"
           CMAKE="$ANDROID_HOME/cmake/3.22.1/bin/cmake"
           NINJA="$ANDROID_HOME/cmake/3.22.1/bin/ninja"
-          COMMON_ARGS="-G Ninja -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared -DCMAKE_MAKE_PROGRAM=$NINJA -DCMAKE_INSTALL_PREFIX=$DEPS_DIR -DCMAKE_PREFIX_PATH=$DEPS_DIR -DCMAKE_BUILD_TYPE=Release"
+          COMMON_ARGS="-G Ninja -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared -DCMAKE_MAKE_PROGRAM=$NINJA -DCMAKE_INSTALL_PREFIX=$DEPS_DIR -DCMAKE_PREFIX_PATH=$DEPS_DIR -DCMAKE_FIND_ROOT_PATH=$DEPS_DIR -DCMAKE_BUILD_TYPE=Release"
 
           # 1. SDL2 2.28.4
           curl -sL https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-2.28.4 | tar xz -C "$SRC_DIR"

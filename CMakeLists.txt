@@ -13,6 +13,11 @@ project(GameplayFootball VERSION ${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PAT
 include(CTest)
 option(GAMEPLAYFOOTBALL_BUILD_GAME "Build the SDL/OpenGL game executable and runtime libraries." ON)
 option(GAMEPLAYFOOTBALL_BUILD_DOCS "Generate API documentation with Doxygen (requires doxygen)." OFF)
+if(ANDROID)
+  option(GAMEPLAYFOOTBALL_USE_GLES3 "Use OpenGL ES 3.0 instead of desktop OpenGL." ON)
+else()
+  option(GAMEPLAYFOOTBALL_USE_GLES3 "Use OpenGL ES 3.0 instead of desktop OpenGL." OFF)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -159,8 +164,14 @@ endmacro()
 
 # Find required libraries
 if(GAMEPLAYFOOTBALL_BUILD_GAME)
+  if(GAMEPLAYFOOTBALL_USE_GLES3)
+    add_compile_definitions(GF_USE_GLES3=1)
+    find_library(GF_GLES3_LIBRARY GLESv3)
+    find_library(GF_EGL_LIBRARY EGL)
+  else()
+    find_package(OpenGL REQUIRED)
+  endif()
   gf_find_boost()
-  find_package(OpenGL REQUIRED)
   gf_find_sdl2_package(SDL2)
   gf_find_sdl2_package(SDL2_image)
   gf_find_sdl2_package(SDL2_ttf)
@@ -346,7 +357,14 @@ if(GAMEPLAYFOOTBALL_BUILD_GAME)
   elseif(SDL2_TTF_LIBRARIES)
     list(APPEND LIBRARIES ${SDL2_TTF_LIBRARIES})
   endif()
-  if(GF_OPENGL_TARGET)
+  if(GAMEPLAYFOOTBALL_USE_GLES3)
+    if(GF_GLES3_LIBRARY)
+      list(APPEND LIBRARIES ${GF_GLES3_LIBRARY})
+    endif()
+    if(GF_EGL_LIBRARY)
+      list(APPEND LIBRARIES ${GF_EGL_LIBRARY})
+    endif()
+  elseif(GF_OPENGL_TARGET)
     list(APPEND LIBRARIES ${GF_OPENGL_TARGET})
   elseif(OPENGL_LIBRARIES)
     list(APPEND LIBRARIES ${OPENGL_LIBRARIES})
@@ -362,7 +380,12 @@ if(GAMEPLAYFOOTBALL_BUILD_GAME)
     endif()
   endif()
 
-  add_executable(gameplayfootball ${CORE_SOURCES} ${CORE_HEADERS})
+  if(ANDROID)
+    add_library(gameplayfootball SHARED ${CORE_SOURCES} ${CORE_HEADERS})
+    set_target_properties(gameplayfootball PROPERTIES OUTPUT_NAME "main")
+  else()
+    add_executable(gameplayfootball ${CORE_SOURCES} ${CORE_HEADERS})
+  endif()
   target_link_libraries(gameplayfootball PRIVATE ${LIBRARIES})
   target_include_directories(gameplayfootball PRIVATE
     ${PROJECT_SOURCE_DIR}/src
@@ -394,6 +417,7 @@ if(GAMEPLAYFOOTBALL_BUILD_GAME)
     # glibc ignores this note.
     target_link_options(gameplayfootball PRIVATE "LINKER:-z,stack-size=8388608")
   endif()
+  if(NOT ANDROID)
   add_custom_command(TARGET gameplayfootball POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:gameplayfootball>/data
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -416,6 +440,7 @@ if(GAMEPLAYFOOTBALL_BUILD_GAME)
       $<TARGET_FILE_DIR:gameplayfootball>/data/locale
     COMMENT "Copying runtime assets for gameplayfootball"
   )
+  endif()
   # On Windows + modern CMake, copy imported shared-library DLLs next to the
   # executable so local runs and CI packaging find SDL/OpenAL/SQLite without
   # requiring PATH edits. Falls back to scripts/package_windows.ps1 for

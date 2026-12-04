@@ -1,5 +1,15 @@
 #version 150
 
+#ifdef GL_ES
+// OpenGL ES 3.0 has no default float precision in fragment shaders. The
+// renderer swaps the #version line above for "#version 300 es" on GLES
+// builds, which is what activates this block.
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+#endif
+
 #pragma optimize(on)
 
 uniform sampler2D map_albedo;
@@ -17,29 +27,38 @@ in vec3 frag_texcoord;
 in vec3 frag_tangent;
 in vec3 frag_bitangent;
 
+#ifdef GL_ES
+layout(location = 0)
+#endif
 out vec4 stdout0;
+#ifdef GL_ES
+layout(location = 1)
+#endif
 out vec4 stdout1;
+#ifdef GL_ES
+layout(location = 2)
+#endif
 out vec4 stdout2;
 
 void main(void) {
 
-  vec4 base = texture2D(map_albedo, frag_texcoord.st);
+  vec4 base = texture(map_albedo, frag_texcoord.st);
   if (base.a < 0.12) discard;
   vec3 bump;
   if (materialbools.x == 1.0f) {
-    bump = normalize(texture2D(map_normal, frag_texcoord.st).xyz * 2.0 - 1.0);
+    bump = normalize(texture(map_normal, frag_texcoord.st).xyz * 2.0 - 1.0);
   } else {
     bump = vec3(0, 0, 1);
   }
   float spec;
   if (materialbools.y == 1.0f) {
-    spec = texture2D(map_specular, frag_texcoord.st).x * materialparams.y;
+    spec = texture(map_specular, frag_texcoord.st).x * materialparams.y;
   } else {
     spec = materialparams.y;
   }
   float illumination;
   if (materialbools.z == 1.0f) {
-    illumination = texture2D(map_illumination, frag_texcoord.st).x;
+    illumination = texture(map_illumination, frag_texcoord.st).x;
   } else {
     illumination = materialparams.z;
   }

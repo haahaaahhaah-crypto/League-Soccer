@@ -3,6 +3,14 @@
 #include "base/log.hpp"
 #include "sqlite3.h"
 
+#ifdef __ANDROID__
+#include <SDL2/SDL_rwops.h>
+#include <SDL2/SDL_system.h>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+#endif
+
 namespace blunted {
 
 Database::Database() : db(0) {}
@@ -18,7 +26,35 @@ bool Database::Load(const std::string& filename) {
     sqlite3_close(db);
   db = nullptr;
 
-  if (sqlite3_open_v2(filename.c_str(), &db, SQLITE_OPEN_READWRITE, 0) != SQLITE_OK) {
+  std::string resolvedFilename = filename;
+#ifdef __ANDROID__
+  if (!filename.empty() && filename[0] != '/') {
+    const char* internalPath = SDL_AndroidGetInternalStoragePath();
+    if (internalPath) {
+      std::filesystem::path targetPath = std::filesystem::path(internalPath) / filename;
+      if (!std::filesystem::exists(targetPath)) {
+        SDL_RWops* rw = SDL_RWFromFile(filename.c_str(), "rb");
+        if (rw) {
+          std::error_code ec;
+          std::filesystem::create_directories(targetPath.parent_path(), ec);
+          Sint64 size = SDL_RWsize(rw);
+          if (size > 0) {
+            std::vector<char> buffer(static_cast<size_t>(size));
+            SDL_RWread(rw, buffer.data(), 1, static_cast<size_t>(size));
+            std::ofstream out(targetPath, std::ios::binary);
+            if (out.is_open()) {
+              out.write(buffer.data(), buffer.size());
+            }
+          }
+          SDL_RWclose(rw);
+        }
+      }
+      resolvedFilename = targetPath.string();
+    }
+  }
+#endif
+
+  if (sqlite3_open_v2(resolvedFilename.c_str(), &db, SQLITE_OPEN_READWRITE, 0) != SQLITE_OK) {
     // SQLite allocates a handle even when opening fails; queries must not use it.
     sqlite3_close(db);
     db = nullptr;

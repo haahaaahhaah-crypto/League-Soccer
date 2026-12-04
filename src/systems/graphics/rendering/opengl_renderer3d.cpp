@@ -11,7 +11,13 @@
 
 #include "opengl_renderer3d.hpp"
 
-#ifdef __APPLE__
+#ifdef GF_USE_GLES3
+// OpenGL ES 3.0 core, plus the ES 2.0 extension header for the few extensions
+// the renderer uses (anisotropic filtering). SDL's SDL_opengles2.h only pulls in
+// GLES 2.0, so go straight to the Khronos headers the NDK sysroot ships.
+#include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#elif defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl3.h>
 #include <OpenGL/gl3ext.h>
@@ -43,6 +49,11 @@
 namespace blunted {
 
 struct GLfunctions {
+#ifndef APIENTRY
+// The GLES headers only spell out GL_APIENTRY; the desktop ones define
+// APIENTRY/APIENTRYP directly.
+#define APIENTRY GL_APIENTRY
+#endif
 #ifndef APIENTRYP
 #define APIENTRYP APIENTRY*
 #endif
@@ -54,6 +65,33 @@ struct GLfunctions {
 GLfunctions mapping;
 
 namespace {
+
+// Capabilities probed once in CreateContext(). Desktop OpenGL is assumed to
+// have both; on OpenGL ES they are optional extensions.
+bool g_supportsAnisotropicFiltering = true;
+bool g_supportsFloatColorBuffers = true;
+
+// Internal format of every live texture, so uploads know which pixel format
+// the driver expects for it.
+std::map<int, GLint> g_textureInternalFormats;
+
+#ifdef GF_USE_GLES3
+bool HasGLExtension(const char* name) {
+  const char* extensions = reinterpret_cast<const char*>(mapping.glGetString(GL_EXTENSIONS));
+  if (!extensions || !name)
+    return false;
+  const size_t nameLength = strlen(name);
+  const char* cursor = extensions;
+  while ((cursor = strstr(cursor, name)) != nullptr) {
+    const bool startsToken = cursor == extensions || cursor[-1] == ' ';
+    const bool endsToken = cursor[nameLength] == ' ' || cursor[nameLength] == '\0';
+    if (startsToken && endsToken)
+      return true;
+    cursor += nameLength;
+  }
+  return false;
+}
+#endif
 
 SDL_Surface* CreateFallbackNoiseSurface() {
   SDL_Surface* surface = CreateSDLSurface(2, 2);
@@ -456,6 +494,14 @@ bool OpenGLRenderer3D::CreateContext(int width, int height, int bpp, bool fullsc
 
   SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
 
+#ifdef GF_USE_GLES3
+  // Android only offers OpenGL ES. Ask for an ES 3.0 context explicitly; the
+  // G-buffer and post-processing shaders are written against GLSL ES 3.00.
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
+
   // SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   // SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
   // SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -537,16 +583,35 @@ bool OpenGLRenderer3D::CreateContext(int width, int height, int bpp, bool fullsc
 
   Log(e_Notice, "OpenGLRenderer3D", "CreateContext",
       "OpenGL major/minor " + int_to_str(glVersion[0]) + "." + int_to_str(glVersion[1]));
-  bool higherThan32 = false;
+  bool highEnoughVersion = false;
+#ifdef GF_USE_GLES3
+  highEnoughVersion = glVersion[0] >= 3;
+  if (!highEnoughVersion)
+    Log(e_Warning, "OpenGLRenderer3D", "CreateContext",
+        "OpenGL ES version lower than 3.0 (or not reported as such)");
+#else
   if (glVersion[0] < 4) {
     if (glVersion[0] == 3 && glVersion[1] >= 2)
-      higherThan32 = true;
+      highEnoughVersion = true;
   } else
-    higherThan32 = true;
+    highEnoughVersion = true;
 
-  if (!higherThan32)
+  if (!highEnoughVersion)
     Log(e_Warning, "OpenGLRenderer3D", "CreateContext",
         "OpenGL version not equal to or higher than 3.2 (or not reported as such)");
+#endif
+
+#ifdef GF_USE_GLES3
+  g_supportsAnisotropicFiltering = HasGLExtension("GL_EXT_texture_filter_anisotropic");
+  // GL_RGBA16F render targets need one of these on OpenGL ES; without them
+  // the G-buffer falls back to 8-bit channels (see GetGLInternalPixelFormat).
+  g_supportsFloatColorBuffers = HasGLExtension("GL_EXT_color_buffer_float") ||
+                                HasGLExtension("GL_EXT_color_buffer_half_float");
+  Log(e_Notice, "OpenGLRenderer3D", "CreateContext",
+      std::string("GLES extensions: anisotropic filtering ") +
+          (g_supportsAnisotropicFiltering ? "yes" : "no") + ", float colour buffers " +
+          (g_supportsFloatColorBuffers ? "yes" : "no"));
+#endif
 
 #ifdef WIN32
     // VK: TODO check if centering is still required with SDL2
@@ -607,7 +672,11 @@ bool OpenGLRenderer3D::CreateContext(int width, int height, int bpp, bool fullsc
   // SDL_ShowCursor(SDL_DISABLE); // todo: make customizable
   // SDL_WarpMouse(1280 * 3, 1024);
   largest_supported_anisotropy = 2;
-  mapping.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &largest_supported_anisotropy);
+  if (g_supportsAnisotropicFiltering) {
+    mapping.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &largest_supported_anisotropy);
+  } else {
+    largest_supported_anisotropy = 1;
+  }
   // largest_supported_anisotropy = clamp(largest_supported_anisotropy, 0, 8); // don't overdo it
 
   // GLfloat color[4] = { 0, 0, 0, 0 };
@@ -618,7 +687,11 @@ bool OpenGLRenderer3D::CreateContext(int width, int height, int bpp, bool fullsc
   // mapping.glEnable(GL_COLOR_MATERIAL);
   // mapping.glColorMaterial(GL_FRONT, GL_AMBIENT_AND_DIFFUSE);
 
+#ifndef GF_USE_GLES3
+  // OpenGL ES has no GL_MULTISAMPLE toggle: the default framebuffer's
+  // multisampling is fixed by the EGL config and cannot be switched off.
   mapping.glDisable(GL_MULTISAMPLE);
+#endif
   mapping.glCullFace(GL_BACK);
 
   // shaders
@@ -657,10 +730,18 @@ bool OpenGLRenderer3D::CreateContext(int width, int height, int bpp, bool fullsc
   InitializeOverlayAndQuadBuffers();
 
   mapping.glClearColor(0, 0, 0, 0);
+#ifdef GF_USE_GLES3
+  mapping.glClearDepthf(1.0f);
+#else
   mapping.glClearDepth(1.0);
+#endif
   mapping.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+#ifndef GF_USE_GLES3
+  // OpenGL ES has no GL_MULTISAMPLE toggle: the default framebuffer's
+  // multisampling is fixed by the EGL config and cannot be switched off.
   mapping.glDisable(GL_MULTISAMPLE);
+#endif
 
   return true;
 }
@@ -974,7 +1055,14 @@ void OpenGLRenderer3D::SetTextureMode(e_TextureMode textureMode) {
 }
 
 void OpenGLRenderer3D::SetColor(const Vector3& color, float alpha) {
+#ifdef GF_USE_GLES3
+  // Fixed-function vertex colour has no OpenGL ES equivalent. Every draw goes
+  // through a shader that ignores gl_Color anyway, so there is nothing to do.
+  (void)color;
+  (void)alpha;
+#else
   mapping.glColor4f(color.coords[0], color.coords[1], color.coords[2], alpha);
+#endif
 }
 
 void OpenGLRenderer3D::SetColorMask(bool r, bool g, bool b, bool alpha) {
@@ -1214,8 +1302,16 @@ void OpenGLRenderer3D::UpdateVertexBuffer(VertexBufferID vertexBufferID, float* 
       GL_ARRAY_BUFFER, 0, verticesDataSize * sizeof(float),
       GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);  // GL_MAP_INVALIDATE_BUFFER_BIT |
                                                       // GL_MAP_INVALIDATE_RANGE_BIT |
-  memcpy(ptr, vertices, verticesDataSize * sizeof(float));
-  mapping.glUnmapBuffer(GL_ARRAY_BUFFER);
+  if (ptr) {
+    memcpy(ptr, vertices, verticesDataSize * sizeof(float));
+    mapping.glUnmapBuffer(GL_ARRAY_BUFFER);
+  } else {
+    // Some mobile drivers refuse to map a buffer that is still in use. The
+    // buffer was re-specified right above, so a plain upload is equivalent.
+    Log(e_Warning, "OpenGLRenderer3D", "UpdateVertexBuffer",
+        "glMapBufferRange failed, falling back to glBufferSubData");
+    mapping.glBufferSubData(GL_ARRAY_BUFFER, 0, verticesDataSize * sizeof(float), vertices);
+  }
 
   //      glBufferData(GL_ARRAY_BUFFER, verticesDataSize * sizeof(float), vertices,
   //      GL_DYNAMIC_DRAW);
@@ -1712,7 +1808,11 @@ GLenum GetGLPixelFormat(e_PixelFormat pixelFormat) {
 
   switch (pixelFormat) {
     case e_PixelFormat_Alpha:
+#ifdef GF_USE_GLES3
+      format = GL_RED;  // GLES 3.0 has no GL_ALPHA; single-channel data goes to GL_RED
+#else
       format = GL_ALPHA;
+#endif
       break;
     case e_PixelFormat_RGB:
       format = GL_RGB;
@@ -1731,6 +1831,23 @@ GLenum GetGLPixelFormat(e_PixelFormat pixelFormat) {
   return format;
 }
 
+// Pixel type that matches a depth internal format. glTexImage2D rejects
+// GL_UNSIGNED_BYTE for depth textures, on desktop GL and on GLES alike.
+GLenum GetGLPixelType(e_InternalPixelFormat pixelFormat) {
+  switch (pixelFormat) {
+    case e_InternalPixelFormat_DepthComponent:
+    case e_InternalPixelFormat_DepthComponent16:
+      return GL_UNSIGNED_SHORT;
+    case e_InternalPixelFormat_DepthComponent24:
+    case e_InternalPixelFormat_DepthComponent32:
+      return GL_UNSIGNED_INT;
+    case e_InternalPixelFormat_DepthComponent32F:
+      return GL_FLOAT;
+    default:
+      return GL_UNSIGNED_BYTE;
+  }
+}
+
 GLenum GetGLInternalPixelFormat(e_InternalPixelFormat pixelFormat) {
   GLenum format = GL_RGB8;
 
@@ -1739,10 +1856,19 @@ GLenum GetGLInternalPixelFormat(e_InternalPixelFormat pixelFormat) {
       format = GL_RGB8;
       break;
     case e_InternalPixelFormat_SRGB8:
+#ifdef GF_USE_GLES3
+      // GLES 3.0 has no alpha-less sRGB format; uploads widen to GL_RGBA.
+      format = GL_SRGB8_ALPHA8;
+#else
       format = GL_SRGB8;
+#endif
       break;
     case e_InternalPixelFormat_RGB16:
+#ifdef GF_USE_GLES3
+      format = GL_RGB16F;  // GLES 3.0 only has the float flavour of 16-bit RGB
+#else
       format = GL_RGB16;
+#endif
       break;
     case e_InternalPixelFormat_RGBA4:
       format = GL_RGBA4;
@@ -1754,19 +1880,37 @@ GLenum GetGLInternalPixelFormat(e_InternalPixelFormat pixelFormat) {
       format = GL_SRGB8_ALPHA8;
       break;
     case e_InternalPixelFormat_RGBA16:
+#ifdef GF_USE_GLES3
+      format = GL_RGBA16F;
+#else
       format = GL_RGBA16;
+#endif
       break;
     case e_InternalPixelFormat_RGBA16F:
+#ifdef GF_USE_GLES3
+      // Rendering to float targets is an extension on GLES. Without it the
+      // G-buffer and accumulation buffers drop to 8-bit channels.
+      format = g_supportsFloatColorBuffers ? GL_RGBA16F : GL_RGBA8;
+#else
       format = GL_RGBA16F;
+#endif
       break;
     case e_InternalPixelFormat_RGBA32F:
+#ifdef GF_USE_GLES3
+      format = g_supportsFloatColorBuffers ? GL_RGBA32F : GL_RGBA8;
+#else
       format = GL_RGBA32F;
+#endif
       break;
     case e_InternalPixelFormat_RGB5_A1:
       format = GL_RGB5_A1;
       break;
     case e_InternalPixelFormat_DepthComponent:
+#ifdef GF_USE_GLES3
+      format = GL_DEPTH_COMPONENT24;  // GLES has no unsized depth internal format
+#else
       format = GL_DEPTH_COMPONENT;
+#endif
       break;
     case e_InternalPixelFormat_DepthComponent16:
       format = GL_DEPTH_COMPONENT16;
@@ -1775,7 +1919,11 @@ GLenum GetGLInternalPixelFormat(e_InternalPixelFormat pixelFormat) {
       format = GL_DEPTH_COMPONENT24;
       break;
     case e_InternalPixelFormat_DepthComponent32:
+#ifdef GF_USE_GLES3
+      format = GL_DEPTH_COMPONENT32F;  // GLES 3.0 has 16/24/32F, not integer 32
+#else
       format = GL_DEPTH_COMPONENT32;
+#endif
       break;
     case e_InternalPixelFormat_DepthComponent32F:
       format = GL_DEPTH_COMPONENT32F;
@@ -1787,6 +1935,55 @@ GLenum GetGLInternalPixelFormat(e_InternalPixelFormat pixelFormat) {
 
   return format;
 }
+
+namespace {
+
+// glTexImage2D/glTexSubImage2D read GL_RGB/GL_RGBA as tightly packed bytes.
+// SDL surfaces can be in many other layouts (palette, BGR, padded rows), so
+// hand over a surface in the exact layout the driver expects. When a
+// conversion was needed it is returned through 'owned' for the caller to free.
+SDL_Surface* PrepareUploadSurface(SDL_Surface* source, GLenum uploadFormat,
+                                  SDL_Surface** owned) {
+  *owned = nullptr;
+  if (!source)
+    return nullptr;
+  const Uint32 wanted =
+      (uploadFormat == GL_RGBA) ? SDL_PIXELFORMAT_RGBA32 : SDL_PIXELFORMAT_RGB24;
+  if (source->format->format == wanted)
+    return source;
+  SDL_Surface* converted = SDL_ConvertSurfaceFormat(source, wanted, 0);
+  if (!converted) {
+    Log(e_Warning, "OpenGLRenderer3D", "PrepareUploadSurface",
+        std::string("could not convert surface: ") + SDL_GetError());
+    return source;
+  }
+  *owned = converted;
+  return converted;
+}
+
+// sRGB textures without alpha (GL_SRGB8) only exist on desktop GL. On GLES
+// they are stored as GL_SRGB8_ALPHA8, which only accepts GL_RGBA uploads.
+GLenum GetFormatForInternalFormat(GLint glInternalFormat, GLenum requestedFormat) {
+#ifdef GF_USE_GLES3
+  if (glInternalFormat == GL_SRGB8_ALPHA8)
+    return GL_RGBA;
+#else
+  (void)glInternalFormat;
+#endif
+  return requestedFormat;
+}
+
+GLenum GetUploadFormat(int textureID, bool alpha) {
+  GLint glInternalFormat = 0;
+#ifdef GF_USE_GLES3
+  auto iter = g_textureInternalFormats.find(textureID);
+  if (iter != g_textureInternalFormats.end())
+    glInternalFormat = iter->second;
+#endif
+  return GetFormatForInternalFormat(glInternalFormat, alpha ? GL_RGBA : GL_RGB);
+}
+
+}  // namespace
 
 int OpenGLRenderer3D::CreateTexture(e_InternalPixelFormat internalPixelFormat,
                                     e_PixelFormat pixelFormat, int width, int height, bool alpha,
@@ -1841,14 +2038,18 @@ int OpenGLRenderer3D::CreateTexture(e_InternalPixelFormat internalPixelFormat,
     SetMaxAnisotropy();
   }
 
+  const GLint glInternalFormat = GetGLInternalPixelFormat(internalPixelFormat);
   if (!multisample) {
-    mapping.glTexImage2D(GL_TEXTURE_2D, 0, GetGLInternalPixelFormat(internalPixelFormat), width,
-                         height, 0, GetGLPixelFormat(pixelFormat), GL_UNSIGNED_BYTE, nullptr);
+    mapping.glTexImage2D(
+        GL_TEXTURE_2D, 0, glInternalFormat, width, height, 0,
+        GetFormatForInternalFormat(glInternalFormat, GetGLPixelFormat(pixelFormat)),
+        GetGLPixelType(internalPixelFormat), nullptr);
   } else {
     // todo: needs opengl 3.2 libs!
     // glTexImage2DMultiSample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, 5,
     // GetGLInternalPixelFormat(internalPixelFormat), width, height, GL_TRUE);
   }
+  g_textureInternalFormats[texID] = glInternalFormat;
 
   /* test if this actually helps
       GLclampf prior = (width * height) / 1048576.0; // 1024*1024 tex = max priority
@@ -1869,10 +2070,16 @@ void OpenGLRenderer3D::ResizeTexture(int textureID, SDL_Surface* source,
   int width = source->w;
   int height = source->h;
 
-  SDL_LockSurface(source);
-  mapping.glTexImage2D(GL_TEXTURE_2D, 0, GetGLInternalPixelFormat(internalPixelFormat), width,
-                       height, 0, GetGLPixelFormat(pixelFormat), GL_UNSIGNED_BYTE, source->pixels);
-  SDL_UnlockSurface(source);
+  const GLint glInternalFormat = GetGLInternalPixelFormat(internalPixelFormat);
+  const GLenum uploadFormat =
+      GetFormatForInternalFormat(glInternalFormat, GetGLPixelFormat(pixelFormat));
+  SDL_Surface* ownedSurface = nullptr;
+  SDL_Surface* uploadSurface = PrepareUploadSurface(source, uploadFormat, &ownedSurface);
+  mapping.glTexImage2D(GL_TEXTURE_2D, 0, glInternalFormat, width, height, 0, uploadFormat,
+                       GL_UNSIGNED_BYTE, uploadSurface->pixels);
+  if (ownedSurface)
+    SDL_FreeSurface(ownedSurface);
+  g_textureInternalFormats[textureID] = glInternalFormat;
 
   if (mipmaps) {
     mapping.glGenerateMipmap(GL_TEXTURE_2D);
@@ -1920,17 +2127,19 @@ void OpenGLRenderer3D::ResizeTexture(int textureID, SDL_Surface* source,
 void OpenGLRenderer3D::UpdateTexture(int textureID, SDL_Surface* source, bool alpha, bool mipmaps) {
   mapping.glBindTexture(GL_TEXTURE_2D, textureID);
 
-  GLint type1 = GL_RGBA8;
-  GLint type2 = (alpha) ? GL_RGBA : GL_RGB;
+  const GLenum uploadFormat = GetUploadFormat(textureID, alpha);
 
   int x = 0;
   int y = 0;
   int w = source->w;
   int h = source->h;
 
-  SDL_LockSurface(source);
-  mapping.glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, type2, GL_UNSIGNED_BYTE, source->pixels);
-  SDL_UnlockSurface(source);
+  SDL_Surface* ownedSurface = nullptr;
+  SDL_Surface* uploadSurface = PrepareUploadSurface(source, uploadFormat, &ownedSurface);
+  mapping.glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, uploadFormat, GL_UNSIGNED_BYTE,
+                          uploadSurface->pixels);
+  if (ownedSurface)
+    SDL_FreeSurface(ownedSurface);
 
   if (mipmaps) {
     mapping.glGenerateMipmap(GL_TEXTURE_2D);
@@ -1958,6 +2167,7 @@ void OpenGLRenderer3D::UpdateTexture(int textureID, SDL_Surface* source, bool al
 void OpenGLRenderer3D::DeleteTexture(int textureID) {
   GLuint texID = textureID;
   // printf("deleting tex id: %i\n", textureID);
+  g_textureInternalFormats.erase(textureID);
   mapping.glDeleteTextures(1, &texID);
 }
 
@@ -1980,11 +2190,19 @@ void OpenGLRenderer3D::SetTextureUnit(int textureUnit) {
 
 void OpenGLRenderer3D::SetClientTextureUnit(int textureUnit) {
   // assert(glClientActiveTexture);
+#ifdef GF_USE_GLES3
+  // OpenGL ES has no client-side texture unit: it only selected which unit
+  // immediate-mode glTexCoord* calls feed, and nothing uses those anymore.
+  (void)textureUnit;
+#else
   mapping.glClientActiveTexture(GL_TEXTURE0 + (GLuint)textureUnit);
+#endif
 }
 
 void OpenGLRenderer3D::SetMaxAnisotropy() {
   // #ifndef __gl_glcorearb_h_  // Can be used to check for Core Profile Mode on Linux
+  if (!g_supportsAnisotropicFiltering || largest_supported_anisotropy <= 1.0f)
+    return;
   mapping.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
                           largest_supported_anisotropy);
   // #endif
@@ -1999,10 +2217,18 @@ GLenum GetGLTargetAttachment(e_TargetAttachment targetAttachment) {
       target = GL_NONE;
       break;
     case e_TargetAttachment_Front:
+#ifdef GF_USE_GLES3
+      target = GL_FRONT;  // GLES names the default framebuffer's buffers without _LEFT
+#else
       target = GL_FRONT_LEFT;
+#endif
       break;
     case e_TargetAttachment_Back:
+#ifdef GF_USE_GLES3
+      target = GL_BACK;
+#else
       target = GL_BACK_LEFT;
+#endif
       break;
     case e_TargetAttachment_Depth:
       target = GL_DEPTH_ATTACHMENT;
@@ -2105,11 +2331,18 @@ void OpenGLRenderer3D::SetFOV(float angle) {
 }
 
 void OpenGLRenderer3D::PushAttribute(int attr) {
+#ifdef GF_USE_GLES3
+  // The attribute stack is fixed-function state that OpenGL ES does not keep.
+  (void)attr;
+#else
   mapping.glPushAttrib((GLbitfield)attr);
+#endif
 }
 
 void OpenGLRenderer3D::PopAttribute() {
+#ifndef GF_USE_GLES3
   mapping.glPopAttrib();
+#endif
 }
 
 void OpenGLRenderer3D::SetViewport(int x, int y, int width, int height) {
@@ -2138,6 +2371,34 @@ void LoadGLShader(GLuint shaderID, const std::string& filename) {
     source_flat.append(source.at(i).c_str());
     source_flat.append("\n");
   }
+
+#ifdef GF_USE_GLES3
+  // The shaders are written for desktop GLSL 1.50, with the handful of GLSL ES
+  // 3.00 differences guarded by #ifdef GL_ES. GLSL ES insists on "#version 300
+  // es" being the very first line, so drop the desktop #version line (which
+  // may sit below a licence header) and put the ES one on top.
+  std::string glesSource;
+  bool versionLineSeen = false;
+  size_t lineStart = 0;
+  while (lineStart <= source_flat.size()) {
+    size_t lineEnd = source_flat.find('\n', lineStart);
+    if (lineEnd == std::string::npos)
+      lineEnd = source_flat.size();
+    const std::string line = source_flat.substr(lineStart, lineEnd - lineStart);
+    const size_t firstNonSpace = line.find_first_not_of(" \t\r");
+    if (!versionLineSeen && firstNonSpace != std::string::npos &&
+        line.compare(firstNonSpace, 8, "#version") == 0) {
+      versionLineSeen = true;  // replaced by the ES version line below
+    } else {
+      glesSource.append(line);
+      glesSource.append("\n");
+    }
+    if (lineEnd == source_flat.size())
+      break;
+    lineStart = lineEnd + 1;
+  }
+  source_flat = "#version 300 es\n" + glesSource;
+#endif
 
   const char* sourceChar = source_flat.c_str();
   mapping.glShaderSource(shaderID, 1, &sourceChar, nullptr);
@@ -2316,9 +2577,18 @@ void OpenGLRenderer3D::LoadShader(const std::string& name, const std::string& fi
 
   shaders.insert(std::pair<std::string, Shader>(name, shader));
 
+#ifdef GF_USE_GLES3
+  // GLES 3.0 has no glBindFragDataLocation. The fragment shaders give every
+  // output an explicit layout(location) under #ifdef GL_ES instead.
+#define BIND_FRAG_DATA(program, index, fragDataName)
+#else
+#define BIND_FRAG_DATA(program, index, fragDataName) \
+  mapping.glBindFragDataLocation(program, index, fragDataName)
+#endif
+
   if (name == "zphase") {
     mapping.glBindAttribLocation(shader.programID, 0, "position");
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout");
   }
   if (name == "simple") {
     mapping.glBindAttribLocation(shader.programID, 0, "position");
@@ -2326,26 +2596,28 @@ void OpenGLRenderer3D::LoadShader(const std::string& name, const std::string& fi
     mapping.glBindAttribLocation(shader.programID, 2, "texcoord");
     mapping.glBindAttribLocation(shader.programID, 3, "tangent");
     mapping.glBindAttribLocation(shader.programID, 4, "bitangent");
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout0");
-    mapping.glBindFragDataLocation(shader.programID, 1, "stdout1");
-    mapping.glBindFragDataLocation(shader.programID, 2, "stdout2");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout0");
+    BIND_FRAG_DATA(shader.programID, 1, "stdout1");
+    BIND_FRAG_DATA(shader.programID, 2, "stdout2");
   }
   if (name == "ambient") {
     mapping.glBindAttribLocation(shader.programID, 0, "position");
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout");
   }
   if (name == "lighting") {
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout0");
-    mapping.glBindFragDataLocation(shader.programID, 1, "stdout1");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout0");
+    BIND_FRAG_DATA(shader.programID, 1, "stdout1");
   }
   if (name == "postprocess") {
     mapping.glBindAttribLocation(shader.programID, 0, "position");
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout");
   }
   if (name == "overlay") {
     mapping.glBindAttribLocation(shader.programID, 0, "vertex");
-    mapping.glBindFragDataLocation(shader.programID, 0, "stdout");
+    BIND_FRAG_DATA(shader.programID, 0, "stdout");
   }
+
+#undef BIND_FRAG_DATA
 
   mapping.glLinkProgram(shader.programID);
 
@@ -2408,11 +2680,18 @@ void OpenGLRenderer3D::LoadShader(const std::string& name, const std::string& fi
 }
 
 void OpenGLRenderer3D::SetFramebufferGammaCorrection(bool onOff) {
+#ifdef GF_USE_GLES3
+  // OpenGL ES has no GL_FRAMEBUFFER_SRGB toggle: writes to an sRGB attachment
+  // are always converted, and the HDR buffers this renderer draws into are
+  // linear, so there is nothing to switch.
+  (void)onOff;
+#else
   if (onOff) {
     mapping.glEnable(GL_FRAMEBUFFER_SRGB);
   } else {
     mapping.glDisable(GL_FRAMEBUFFER_SRGB);
   }
+#endif
 }
 
 void OpenGLRenderer3D::UseShader(const std::string& name) {

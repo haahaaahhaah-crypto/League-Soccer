@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.gameplayfootball.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "org.gameplayfootball.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.4.0"
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                          "-DGAMEPLAYFOOTBALL_USE_GLES3=ON",
+                          "-DBUILD_TESTING=OFF"
+                cppFlags "-std=c++17"
+            }
+        }
+
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../../CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = ['../../data']
+        }
+    }
+}

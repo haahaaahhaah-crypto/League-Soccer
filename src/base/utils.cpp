@@ -1,5 +1,10 @@
 #include "utils.hpp"
 
+#include <sstream>
+#ifdef __ANDROID__
+#include <SDL2/SDL_rwops.h>
+#endif
+
 #include "log.hpp"
 #include "math/quaternion.hpp"
 #include "math/vector3.hpp"
@@ -140,6 +145,19 @@ std::string StripString(const std::string& input) {
 }
 
 std::string file_to_string(const std::string& filename) {
+#ifdef __ANDROID__
+  SDL_RWops* rw = SDL_RWFromFile(filename.c_str(), "rb");
+  if (!rw)
+    Log(e_FatalError, "utils", "file_to_string", "file not found or empty: " + filename);
+  Sint64 size = SDL_RWsize(rw);
+  std::string raw(size > 0 ? static_cast<size_t>(size) : 0, '\0');
+  if (size > 0)
+    SDL_RWread(rw, &raw[0], 1, static_cast<size_t>(size));
+  SDL_RWclose(rw);
+  raw.erase(std::remove(raw.begin(), raw.end(), '\r'), raw.end());
+  raw.erase(std::remove(raw.begin(), raw.end(), '\n'), raw.end());
+  return raw;
+#else
   char line[1024];
   std::ifstream file;
 
@@ -159,9 +177,26 @@ std::string file_to_string(const std::string& filename) {
   file.close();
 
   return source;
+#endif
 }
 
 void file_to_vector(const std::string& filename, std::vector<std::string>& destination) {
+#ifdef __ANDROID__
+  SDL_RWops* rw = SDL_RWFromFile(filename.c_str(), "rb");
+  if (!rw)
+    Log(e_FatalError, "utils", "file_to_vector", "file not found or empty: " + filename);
+  Sint64 size = SDL_RWsize(rw);
+  std::string raw(size > 0 ? static_cast<size_t>(size) : 0, '\0');
+  if (size > 0)
+    SDL_RWread(rw, &raw[0], 1, static_cast<size_t>(size));
+  SDL_RWclose(rw);
+  std::istringstream iss(raw);
+  std::string line_str;
+  while (std::getline(iss, line_str)) {
+    line_str.erase(std::remove(line_str.begin(), line_str.end(), '\r'), line_str.end());
+    destination.push_back(line_str);
+  }
+#else
   char line[32767];
   std::ifstream file;
 
@@ -179,6 +214,7 @@ void file_to_vector(const std::string& filename, std::vector<std::string>& desti
   }
 
   file.close();
+#endif
 }
 
 std::string get_file_name(const std::string& filename) {

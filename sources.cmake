@@ -493,6 +493,7 @@ set(HID_SOURCES
    src/hid/gamepad.cpp
    src/hid/keyboard.cpp
    src/hid/scriptedgamepad.cpp
+   src/hid/touchgamepad.cpp
 )
 
 set(MENU_HEADERS

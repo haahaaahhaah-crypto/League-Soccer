@@ -1,5 +1,15 @@
 #version 150
 
+#ifdef GL_ES
+// OpenGL ES 3.0 has no default float precision in fragment shaders. The
+// renderer swaps the #version line above for "#version 300 es" on GLES
+// builds, which is what activates this block.
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+#endif
+
 #pragma optimize(on)
 
 uniform sampler2D map_accumulation; // 0
@@ -15,6 +25,9 @@ uniform vec2 cameraClip;
 
 uniform float fogScale;
 
+#ifdef GL_ES
+layout(location = 0)
+#endif
 out vec4 stdout;
 
 // http://mouaif.wordpress.com/2009/01/05/photoshop-math-with-glsl-shaders/
@@ -60,20 +73,20 @@ void main(void) {
   texCoord.y /= contextHeight;
 
   // Keep color channels aligned to avoid red/cyan ghosting on high-contrast edges.
-  vec4 accum = texture2D(map_accumulation, texCoord);
+  vec4 accum = texture(map_accumulation, texCoord);
   accum.a = 1.0;
 
   vec3 base = accum.rgb;
 
-  vec4 modifier = texture2D(map_modifier, texCoord);
+  vec4 modifier = texture(map_modifier, texCoord);
 
   // edge blur
   if (modifier.r > 0.0) {
     vec3 smoothPixel = vec3(0);
-    smoothPixel += texture2D(map_accumulation, texCoord + vec2(0, 1 / contextHeight)).xyz;
-    smoothPixel += texture2D(map_accumulation, texCoord + vec2(1 / contextWidth, 0)).xyz;
-    smoothPixel += texture2D(map_accumulation, texCoord + vec2(0, -1 / contextHeight)).xyz;
-    smoothPixel += texture2D(map_accumulation, texCoord + vec2(-1 / contextWidth, 0)).xyz;
+    smoothPixel += texture(map_accumulation, texCoord + vec2(0, 1.0 / contextHeight)).xyz;
+    smoothPixel += texture(map_accumulation, texCoord + vec2(1.0 / contextWidth, 0)).xyz;
+    smoothPixel += texture(map_accumulation, texCoord + vec2(0, -1.0 / contextHeight)).xyz;
+    smoothPixel += texture(map_accumulation, texCoord + vec2(-1.0 / contextWidth, 0)).xyz;
     smoothPixel *= 0.25;
     base = base * (1.0 - modifier.r) + smoothPixel * modifier.r;
     //base = base * (1.0 - modifier.r) + vec3(0, 0, 0) * modifier.r * 0.5 + smoothPixel * modifier.r * 0.5; // cartooney effect
@@ -85,7 +98,7 @@ void main(void) {
 
   int SSAO_blurSize = 4;
 
-  float SSAO = 0.0f; // texture2D(map_modifier, texCoord).g;
+  float SSAO = 0.0f; // texture(map_modifier, texCoord).g;
 
   vec2 texelSize = 1.0f / vec2(textureSize(map_modifier, 0));
   vec2 hlim = vec2(float(-SSAO_blurSize) * 0.5f + 0.5f);
@@ -104,7 +117,7 @@ void main(void) {
 
   // fog
 
-  float depth = texture2D(map_depth, texCoord).x;
+  float depth = texture(map_depth, texCoord).x;
 
   // convert from non-linear to linear
   float fragDepth = cameraClip.y / (depth - cameraClip.x);

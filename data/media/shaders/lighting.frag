@@ -1,5 +1,15 @@
 #version 150
 
+#ifdef GL_ES
+// OpenGL ES 3.0 has no default float precision in fragment shaders. The
+// renderer swaps the #version line above for "#version 300 es" on GLES
+// builds, which is what activates this block.
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+#endif
+
 #pragma optimize(on)
 
 uniform sampler2D map_albedo; // 0
@@ -27,11 +37,17 @@ uniform vec3 lightPosition;
 uniform vec3 lightColor;
 uniform float lightRadius;
 
+#ifdef GL_ES
+layout(location = 0)
+#endif
 out vec4 stdout0;
+#ifdef GL_ES
+layout(location = 1)
+#endif
 out vec4 stdout1;
 
 vec3 GetWorldPosition(vec2 texCoord, float depth) {
-  vec4 projectedPos = vec4(texCoord.x * 2 - 1, texCoord.y * 2 - 1, depth * 2 - 1, 1.0f);
+  vec4 projectedPos = vec4(texCoord.x * 2.0 - 1.0, texCoord.y * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0f);
   vec4 worldPosition = inverseProjectionViewMatrix * projectedPos;
   worldPosition.xyz /= worldPosition.w;
   return worldPosition.xyz;
@@ -45,7 +61,7 @@ void main(void) {
   texCoord.x /= contextWidth;
   texCoord.y /= contextHeight;
 
-  float depth = texture2D(map_depth, texCoord).x; // non-linear (0 .. 1)
+  float depth = texture(map_depth, texCoord).x; // non-linear (0 .. 1)
 
   vec3 worldPosition = GetWorldPosition(texCoord, depth);
 
@@ -57,7 +73,7 @@ void main(void) {
 
   vec3 lightDir = normalize(lightPosition - worldPosition.xyz);
 
-  vec4 normalshine = texture2D(map_normal, texCoord);
+  vec4 normalshine = texture(map_normal, texCoord);
   vec3 normal = normalize(normalshine.xyz);
 
   float nDotLD = dot(lightDir, normal);
@@ -92,7 +108,7 @@ void main(void) {
   vec3 viewDir = normalize(cameraPosition - worldPosition.xyz);
   vec3 halfDir = normalize(lightDir + viewDir);
 
-  vec4 base = texture2D(map_albedo, texCoord);
+  vec4 base = texture(map_albedo, texCoord);
 
   float spec = base.w;
   vec3 specularColor = lightColor;
@@ -139,7 +155,7 @@ void main(void) {
     }
 
     // nice debug
-    //shaded = pow(texture2D(map_depth, texCoord * 1.1f + vec2(0.05, 0.05)).r, 3.0f) * 3.0f - 0.6f;
+    //shaded = pow(texture(map_depth, texCoord * 1.1f + vec2(0.05, 0.05)).r, 3.0f) * 3.0f - 0.6f;
 
     // how 'seriously' do we take shadows? various options below
     //shaded *= 0.25;
